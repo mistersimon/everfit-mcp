@@ -319,6 +319,72 @@ and delete the mitmproxy profile under VPN & Device Management.
 The flow file contains your plaintext password and a live token. `.gitignore` excludes `*.flows`
 and `*.har`; keep it that way, and delete the file once you have what you need.
 
+### Decompiling the Android app
+
+This procedure shows how to find the API of the Android app when you cannot
+capture its traffic. The app uses the write endpoints only when you do the
+action, so the traffic does not show them.
+
+> WARNING: APK files from unofficial sources can contain malware. Inspect the
+  file on a computer. Do not install it on a device that holds your accounts.
+
+1. Download the APK file. With [apkeep](https://github.com/EFForg/apkeep), run:
+
+   ```bash
+   apkeep -a com.everfit -d apk-pure -o acknowledge_dangers=true .
+   ```
+
+   You can also extract the installed app with an APK-extractor app. The Play
+   Store build is an XAPK file. An XAPK file is a ZIP file. It contains the
+   base file `com.everfit.apk` (all the code) and config splits.
+
+2. Extract the `classes*.dex` files from the base file. The app code is in
+   these files.
+
+3. Find the dex file that contains the feature. Search the dex files for
+   strings that look like API paths:
+
+   ```bash
+   strings -n 4 classesN.dex | grep -E '^/?[a-z0-9][a-z0-9/_-]{3,60}$' | grep meal
+   ```
+
+   This shows the API vocabulary of the app. It also tells you which dex file
+   to use in the next step.
+
+4. Decompile that dex file with
+   [jadx](https://github.com/skylot/jadx). Do not decompile the full APK
+   file. A full run is slow.
+
+   ```bash
+   jadx -d outN --no-res dex/classesN.dex
+   ```
+
+5. Read the Retrofit interfaces. The `@GET` and `@POST` annotations show the
+   endpoints and the parameters. For example, `MacroAPI.java` shows the meal
+   endpoints.
+
+6. Read the request models. The `@SerializedName` annotations show the wire
+   field names. The request models are in the `domain/model/request` folder.
+   They are the authoritative schemas.
+
+7. Read the call sites. The Kotlin constructors show the fields that the app
+   sends for each flow. They also show the fields that the app does not send.
+
+8. Test each endpoint against the live API. Use the CLI command
+   `everfit get <path>`. The validation errors show the schema. For example,
+   you see `child "x" fails` and `must be one of [...]`. An empty-body POST
+   fails the validation before it creates data. You can therefore map an
+   unknown body one field at a time.
+
+9. Do one create-and-delete round trip before you trust your model. Change
+   one field per test. This method found the `input_type`/`source` bug of
+   `macro/add-meal`: two bodies differ in one field, but one body creates a
+   record without its meal entry.
+
+> NOTICE: On Termux, install jadx with `pkg install jadx openjdk-25`, and run
+  it with `env -u LD_PRELOAD`. The default OpenJDK 21 build aborts on Android
+  with a ProtoLogNative error...
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
