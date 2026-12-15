@@ -559,4 +559,150 @@ try {
   }
 }
 
+// --- meals: quick-add shape is minimal on purpose (input_type/source trigger a server-side bug) ---
+{
+  const realFetch = globalThis.fetch;
+  const sent = [];
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    const body = init.body && typeof init.body === "string" && init.body.startsWith("{") ? JSON.parse(init.body) : init.body;
+    sent.push({ u, body });
+    if (u.endsWith("/auth/login/"))
+      return new Response(JSON.stringify({ token: jwt({ profileId: "c1", exp: inDays(10) }), user: { _id: "c1" } }));
+    if (u.endsWith("/macro/add-meal"))
+      return new Response(JSON.stringify({ data: { _id: "journal-1", value: "macro-1", day: body.day, title: body.title } }));
+    if (u.includes("get-macro-day-view"))
+      return new Response(
+        JSON.stringify({
+          data: {
+            meals: [
+              {
+                _id: "meal-1",
+                title: "Chicken rice",
+                category_name: "lunch",
+                logged_time: "2026-12-13T12:00:00.000Z",
+                value: { _id: "macro-1", calories: 500, protein: 30, carbs: 60, fat: 15 },
+              },
+            ],
+            mealSummary: { value: { calories: 500 } },
+            goal: { value: { calories: 1825 } },
+          },
+        }),
+      );
+    if (u.endsWith("/macro/remove-meal")) return new Response(JSON.stringify({ success: true }));
+    throw new Error(`unexpected request: ${u}`);
+  };
+  try {
+    const c = createClient({ email: "e", password: "p" });
+    const logged = await c.logMeal({ name: "Chicken rice", category: "lunch", calories: 500, protein: 30, carbs: 60, fat: 15, day: "2026-12-13" });
+    const post = sent.find((s) => s.u.endsWith("/macro/add-meal")).body;
+
+    // The regression contract: these fields make the server create the record WITHOUT its
+    // meal entry (rollup-only ghost, undeletable). Verified against the live API 2026-12-13.
+    assert.equal("input_type" in post, false, "input_type must never be sent");
+    assert.equal("source" in post, false, "source must never be sent");
+    assert.equal("food_type" in post, false, "food_type must never be sent");
+    assert.equal(post.day, "12-13-2026");
+    assert.deepEqual(post.macro, { type: "gram", protein: 30, carbs: 60, fat: 15, calories: 500 });
+    assert.equal(post.title, "Chicken rice");
+    assert.equal(post.category_name, "lunch");
+    assert.ok(post.logged_time);
+
+    // The deletable id comes from the day listing, joined via the macro doc id.
+    assert.equal(logged.meal_id, "meal-1");
+    assert.equal(logged.macro_id, "macro-1");
+
+    await c.removeMeal(logged.meal_id);
+    const del = sent.find((s) => s.u.endsWith("/macro/remove-meal")).body;
+    assert.deepEqual(del, { client: "c1", mealId: "meal-1" });
+
+    await assert.rejects(c.logMeal({ calories: 100, category: "brunch" }), /category must be one of/);
+    await assert.rejects(c.logMeal({ name: "x" }), /needs calories/);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
+
+// --- saved meals: templates carry their own nutrition; re-logging is scaling + add-meal ---
+{
+  const realFetch = globalThis.fetch;
+  const sent = [];
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    const body = init.body && typeof init.body === "string" && init.body.startsWith("{") ? JSON.parse(init.body) : init.body;
+    sent.push({ u, method: init.method ?? "GET", body });
+    if (u.endsWith("/auth/login/"))
+      return new Response(JSON.stringify({ token: jwt({ profileId: "c1", exp: inDays(10) }), user: { _id: "c1" } }));
+    if (u.includes("/macro-saved-meal?") || u.endsWith("/macro-saved-meal"))
+      return new Response(
+        JSON.stringify({
+          data: {
+            data: [
+              {
+                _id: "tpl-1",
+                macro_meal_id: "meal-1",
+                title: "Oats",
+                source: "QUICK_ADD",
+                input_value_as_text: "1 bowl",
+                nutrition: { calories: 300, protein: 10, carbs: 50, fat: 8 },
+              },
+            ],
+          },
+        }),
+      );
+    if (u.includes("/macro-saved-meal/macro-meals/")) return new Response(JSON.stringify({ success: true }));
+    if (u.endsWith("/macro/add-meal"))
+      return new Response(JSON.stringify({ data: { _id: "journal-2", value: "macro-2", day: body.day, title: body.title } }));
+    if (u.includes("get-macro-day-view"))
+      return new Response(
+        JSON.stringify({
+          data: {
+            meals: [
+              {
+                _id: "meal-2",
+                title: "Oats x2",
+                value: { _id: "macro-2", calories: 600, protein: 20, carbs: 100, fat: 16 },
+              },
+            ],
+          },
+        }),
+      );
+    throw new Error(`unexpected request: ${u}`);
+  };
+  try {
+    const c = createClient({ email: "e", password: "p" });
+
+    const list = await c.listSavedMeals();
+    assert.equal(list[0].template_id, "tpl-1");
+    assert.equal(list[0].meal_id, "meal-1");
+    assert.equal(list[0].serving, "1 bowl");
+
+    // The API's 422 message humanizes the enum ("updated at"), but only snake_case
+    // values pass — "updated at"/"title lowercase" are rejected in any encoding.
+    const listReq = sent.find((s) => s.method === "GET" && s.u.includes("/macro-saved-meal?"));
+    assert.match(listReq.u, /sorter=updated_at/);
+    assert.doesNotMatch(listReq.u, /updated(%20|\+)at/);
+
+    // Save/unsave: id goes in both path and body, exactly as the app sends it.
+    await c.setMealSaved("meal-1", true);
+    const patch = sent.find((s) => s.method === "PATCH");
+    assert.match(patch.u, /macro-saved-meal\/macro-meals\/meal-1$/);
+    assert.deepEqual(patch.body, { mealId: "meal-1", is_saved: true });
+
+    // Re-logging scales the template's macros and routes through the quick-add body.
+    const logged = await c.logSavedMeal({ template_id: "tpl-1", servings: 2 });
+    const post = sent.filter((s) => s.u.endsWith("/macro/add-meal")).at(-1).body;
+    assert.deepEqual(post.macro, { type: "gram", protein: 20, carbs: 100, fat: 16, calories: 600 });
+    assert.equal(post.title, "Oats"); // the template's name, unless overridden
+    assert.equal("input_type" in post, false);
+    assert.equal("source" in post, false);
+    assert.equal(logged.meal_id, "meal-2");
+
+    await assert.rejects(c.logSavedMeal({ template_id: "tpl-1", servings: 0 }), /positive number/);
+    await assert.rejects(c.logSavedMeal({ template_id: "nope" }), /no saved meal/);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
+
 console.log("ok");

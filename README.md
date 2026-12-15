@@ -149,13 +149,22 @@ long-lived unattended install needs the password to keep working.
 | `log_activity({activity, duration_minutes \| end, start?, distance?, avg_heart_rate?, ...})` | **Writes.** Logs a cardio session your coach can see. Returns the new `activity_id` and an `undo` command. |
 | `list_body_metrics()` | Body metrics this account tracks (weight, steps, body_fat, ...) with the units each accepts. Your coach controls the list. |
 | `log_body_metric({metric, value, unit?, date?})` | **Writes.** Records a measurement, e.g. `{metric: "weight", value: 82.8}`. Returns the new `entry_id`. No API delete — remove mistakes in the app. |
+| `get_macro_day(day?)` | Macro-nutrition day: the goal your coach set, consumed totals, and each logged meal with its `meal_id`. Defaults to today. |
+| `get_macro_report(start_date?, end_date?)` | Daily macro totals vs goals over a range. Defaults to the last 7 days. |
+| `log_meal({calories, name?, category?, day?, time?, protein?, carbs?, fat?})` | **Writes.** Logs a meal to the macro tracker (the app's quick-add). Returns the new `meal_id` and an `undo` command. |
+| `remove_meal(meal_id)` | **Writes.** Deletes a logged meal — the undo for `log_meal`. |
+| `list_saved_meals(query?)` | Saved meals — reusable templates created with `save_meal`, each with its nutrition. |
+| `log_saved_meal({template_id, servings?, category?, day?, time?})` | **Writes.** Logs a saved template again, scaled by servings. Returns the new `meal_id` and an `undo` command. |
+| `save_meal(meal_id)` | **Writes.** Saves a logged meal as a reusable template (the app's "Save meal"). Undo with `unsave_meal`. |
+| `unsave_meal(meal_id)` | **Writes.** Removes a meal from the templates. The meal stays logged. |
 
-`log_activity` and `log_body_metric` are the only tools that write. Its description tells the model to confirm details
-first and not to invent metrics, but that is a prompt, not a guarantee — an agent can create real
-entries in your training log. There is deliberately **no delete tool**, so nothing an agent does is
-destructive; remove a mistaken entry yourself with `everfit delete-activity <id>` (the tool returns
-the exact command). Drop the `log_activity` registration from `src/server.mjs` if you want a
-strictly read-only server.
+`log_activity`, `log_body_metric`, `log_meal`, `remove_meal`, `log_saved_meal`, `save_meal` and
+`unsave_meal` are the only tools that write. Their descriptions tell the model to confirm details
+first and not to invent numbers, but that is a prompt,
+not a guarantee — an agent can create real entries in your training log. Nothing an agent does is
+permanent: remove a mistaken activity with `everfit delete-activity <id>` and a mistaken meal with
+`remove_meal` (both return the exact undo command). Drop the write-tool registrations from
+`src/server.mjs` if you want a strictly read-only server.
 
 ## CLI
 
@@ -194,15 +203,29 @@ everfit metric weight 82.8 --unit lb --date 2026-09-04
 everfit metric steps 9432
 ```
 
+### Logging meals (macro tracking)
+
+```bash
+everfit meal-day                       # today: goal, consumed, meals
+everfit meal-day 2026-12-13
+everfit meal-report                    # daily totals vs goals, last 7 days
+everfit meal-log "Chicken rice" --calories 650 --protein 40 --carbs 70 --fat 22 --category lunch
+everfit meal-remove <meal_id>          # undo a log
+everfit meal-templates [search]        # saved meals (templates)
+everfit meal-save <meal_id>            # save a logged meal as a template
+everfit meal-unsave <meal_id>
+everfit meal-log-saved <template_id> [--servings 2] [--category lunch] [--day ...]
+```
+
 - `--duration` is minutes. With no `--start`, the session is assumed to have just ended.
 - Metric flags: `--distance --hr --calories --elevation --cadence --power --reps`. A bare number
   uses the field's default unit (**miles** for distance), so pass `7.22km` if you mean km.
-- Each activity type accepts only some metrics — Run takes distance, avg_heart_rate and calories,
+- Each activity type accepts only some metrics. Run takes `distance`, `avg_heart_rate` and `calories`,
   and anything else is rejected with the list it does accept rather than being silently dropped.
 - `--dry-run` prints the payload without sending it.
 - `metric`/`weigh` take the metric's own unit unless you pass `--unit`; a metric with several units
   and no stored preference asks for one rather than guessing. `--date` accepts `YYYY-MM-DD` (logged
-  at local noon) or a full ISO time. There is no delete — remove a bad entry in the app.
+  at local noon) or a full ISO time. There is no delete... Remove a bad entry in the app.
 - `edit` merges: the API replaces the whole record, so the client reads the current activity first
   and carries over anything you did not pass. Clear a single metric with `--no-hr`, `--no-distance`
   and so on. `rating` cannot be changed — the API accepts the field and ignores it (verified), so
@@ -237,35 +260,6 @@ src/cli.mjs      `everfit` bin: login/whoami/logout and direct endpoint access
 test/index.mjs   npm test
 ```
 
-## Notes from the captured traffic
-
-- Auth: `POST /api/auth/login/` form-encoded, token goes in the `x-access-token` header (not
-  `Authorization`), alongside `x-app-type: ios-client`. A 401 triggers one re-login and retry.
-- Dates: the API wants `MM-DD-YYYY`. This client accepts `YYYY-MM-DD` and converts.
-- Set values are strings and reps can be ranges (`"4-6"`), so sets render as text:
-  `160kg x5 @RPE7 rest120`.
-- Assignment `status`: 0 and 2 confirmed (`not_started`, `completed`); 1 (`in_progress`) is
-  inferred. Unknown codes pass through as numbers.
-- Body metrics are a third object again: `POST /api/body-metric-entry/add-entry` with
-  `{client, date, unique_code, value, unit}`. `unique_code` selects the metric ("weight"), `unit`
-  is a per-metric ObjectId — there is no global unit table, so both come from
-  `GET /api/body-metric/get-full-list-client-body-metric?clientId=`. The server derives `type` and
-  the `MM-DD-YYYY` `day` bucket from `date`, so a date-only input is sent at local noon rather than
-  midnight. No delete endpoint appears in the captured traffic; entries have to be removed in the
-  app. The catalog returns every metric the workspace defines (36 on the captured account,
-  including coach-added ones keyed `<name>_<teamId>`), which is a superset of what the app shows.
-- Logged activities (cardio) are a separate object from workout assignments:
-  `POST /api/log-activities` with `{log_activity_library, tracking_fields, start_time, end_time,
-  icon, background_icon_color}`. Duration is implied by the timestamps — there is no duration field.
-  `tracking_fields` entries are `{log_activity_field, unit, value}` id triples, and the valid field
-  and unit ids for an activity come from `GET /api/log-activity-libraries/:id`.
-- Future workouts are ordinary assignments: same endpoint, `status: not_started`, full prescribed
-  sets, empty `logged`. There is no separate "upcoming" endpoint and no server-side cap on how far
-  ahead you can query — you only get days your coach has actually scheduled, so a range past the
-  end of the assigned program returns an empty list rather than an error.
-- `get_profile` strips the `firebase_token` the endpoint returns, so credentials stay out of
-  model context.
-
 ## Development
 
 ```bash
@@ -274,50 +268,8 @@ node src/cli.mjs login   # run the CLI from a clone without installing
 claude mcp add everfit-dev -- node "$PWD/src/server.mjs"   # register the working tree
 ```
 
-### Capturing the iOS app's traffic
-
-How the endpoints and headers here were found, and what to redo when Everfit changes something
-(for example, login starts returning `400 Please update the app to the latest version`).
-
-On the Mac:
-
-```bash
-ipconfig getifaddr en0   # the Mac's LAN IP, needed on the phone
-mitmweb --listen-port 8080 -w everfit.flows --set confdir=~/.mitmproxy
-```
-
-The web UI opens at <http://127.0.0.1:8081>. If macOS asks whether to accept incoming connections
-for Python/mitmweb, allow it.
-
-On the iPhone (same Wi-Fi as the Mac):
-
-1. **Settings → Wi-Fi → (i) on your network → Configure Proxy → Manual**: server = the Mac's IP,
-   port `8080`.
-2. Open **Safari** (not another browser) at <http://mitm.it> and download the iOS certificate. If
-   the page says traffic isn't going through mitmproxy, the proxy setting or firewall is wrong.
-3. **Settings → General → VPN & Device Management** → the mitmproxy profile → **Install**.
-4. **Settings → General → About → Certificate Trust Settings** → turn on full trust for
-   mitmproxy. Without this step HTTPS requests fail with certificate errors.
-5. Update the Everfit app to the latest version, log out, and log back in so the login request is
-   captured. Then do whatever else you want to see (log a weight, a run, etc.).
-
-In mitmweb, filter with `~d everfit.io`, or read the file afterwards:
-
-```bash
-mitmdump -nr everfit.flows --flow-detail 3 '~u auth/login'
-```
-
-Compare the request headers and body with `doLogin` in `src/client.mjs`.
-
-The iOS app keeps its device id across reinstalls, so a trusted phone never shows the 2FA step.
-The 2FA endpoints (`/api/auth/2fa/verify-otp`, `resend-otp`, `ping`) came from the web app's
-JavaScript at <https://app.everfit.io> instead.
-
-When done: set the phone's proxy back to **Off** (otherwise it has no internet once mitmweb stops)
-and delete the mitmproxy profile under VPN & Device Management.
-
-The flow file contains your plaintext password and a live token. `.gitignore` excludes `*.flows`
-and `*.har`; keep it that way, and delete the file once you have what you need.
+See [HACKING.md](HACKING.md) for information on HTTP endpoint and header discovery,
+notes on API quirks, and how to rediscover when Everfit changes the app.
 
 ## License
 

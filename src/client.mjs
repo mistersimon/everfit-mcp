@@ -37,6 +37,9 @@ export function mdy(input, fallbackDaysAgo = 0) {
 const STATUS = { 0: "not_started", 1: "in_progress", 2: "completed" };
 export const statusName = (s) => STATUS[s] ?? s;
 
+// Meal category keys (MealCategory api keys in the app). "none" is the un-categorized slot.
+export const MEAL_CATEGORIES = ["breakfast", "lunch", "dinner", "snack", "none"];
+
 /** Compact one set: "100kg x4-6 @RPE8 rest120 [done]". Values are strings, reps may be ranges. */
 export function setStr(ts) {
   const parts = [];
@@ -544,6 +547,174 @@ export function createClient({ email, password, timezone, token, clientId, baseU
         ...entry,
       });
       return res.data ?? res;
+    },
+
+    /**
+     * One macro-tracking day: goal, consumed totals, and the logged meals with their ids.
+     * `meal_id` is what removeMeal() takes. Accepts YYYY-MM-DD or MM-DD-YYYY; defaults today.
+     */
+    async getMacroDay(day) {
+      const d = mdy(day);
+      const data = (await get("macro/get-macro-day-view", { day: d })).data ?? {};
+      return {
+        day: d,
+        goal: data.goal?.value ?? null,
+        consumed: data.mealSummary?.value ?? null,
+        meals: (data.meals ?? []).map((m) => ({
+          meal_id: m._id,
+          macro_id: m.value?._id ?? null,
+          name: m.title ?? null,
+          category: m.category_name ?? null,
+          logged_time: m.logged_time ?? null,
+          macros: m.value ? (({ _id, ...rest }) => rest)(m.value) : null,
+        })),
+      };
+    },
+
+    /**
+     * Daily macro totals vs goals across a range (one record per day with logged meals).
+     * Defaults to the last 7 days through today.
+     */
+    async getMacroReport(startDay, endDay) {
+      const s = mdy(startDay, 7);
+      const e = mdy(endDay, 0);
+      const data = (await get("macro/get-macro-report-by-time", { startDay: s, endDay: e })).data ?? {};
+      return {
+        start_day: s,
+        end_day: e,
+        days: (data.meals ?? []).map((r) => ({ day: r.day, day_type: r.day_type ?? null, macros: r.value ?? null })),
+        goals: (data.goals ?? []).map((g) => ({ type: g.type, macros: (({ _id, ...rest }) => rest)(g.value ?? {}) })),
+      };
+    },
+
+    /**
+     * Log a meal to the macro tracker — the app's "quick add" flow.
+     *
+     * The body is deliberately minimal and mirrors QuickNutritionAddMealViewModel exactly:
+     * day, macro, title, logged_time, category_name. Do NOT add `input_type` or `source` —
+     * with them the server creates the record without its meal entry (the macros count in
+     * the day rollup but no meal is listed and it cannot be deleted; verified against the
+     * live API, 2026-12-13). They are accepted from neither callers nor env here.
+     *
+     * @param {object} a
+     * @param {string} [a.name]      meal name, e.g. "Chicken rice" (server defaults one)
+     * @param {string} [a.category]  breakfast | lunch | dinner | snack | none
+     * @param {Date|string} [a.day]  day to log under (YYYY-MM-DD or MM-DD-YYYY); default today
+     * @param {Date|string} [a.time] when it was eaten (ISO); default now
+     * @param {number} a.calories    required — the API rejects a meal without it
+     * @param {number} [a.protein]   grams (or percent if unit is "percent")
+     * @param {number} [a.carbs]
+     * @param {number} [a.fat]
+     * @param {string} [a.unit]      "gram" (default) or "percent"
+     */
+    async logMeal({ name, category, day, time, calories, protein = 0, carbs = 0, fat = 0, unit = "gram" }) {
+      if (calories == null || !Number.isFinite(Number(calories))) throw new Error("logMeal needs calories");
+      const key = String(category ?? "").toLowerCase();
+      if (key && !MEAL_CATEGORIES.includes(key))
+        throw new Error(`category must be one of: ${MEAL_CATEGORIES.join(", ")} — got "${category}"`);
+      const at = time == null ? new Date() : new Date(time);
+      if (Number.isNaN(at.getTime())) throw new Error(`unparseable time: ${time}`);
+      const d = mdy(day);
+      const created = (
+        await send("POST", "macro/add-meal", {
+          day: d,
+          macro: {
+            type: unit === "percent" ? "percent" : "gram",
+            protein: Number(protein),
+            carbs: Number(carbs),
+            fat: Number(fat),
+            calories: Number(calories),
+          },
+          ...(name ? { title: String(name) } : {}),
+          logged_time: at.toISOString(),
+          ...(key ? { category_name: key } : {}),
+        })
+      ).data ?? {};
+      // The listed meal has its own id (what removeMeal takes), joined via the macro doc id.
+      const listed = (await this.getMacroDay(d)).meals.find((m) => m.macro_id === created.value) ?? null;
+      return {
+        meal_id: listed?.meal_id ?? null,
+        macro_id: created.value ?? null,
+        name: created.title ?? name ?? null,
+        day: created.day ?? d,
+        logged_time: created.logged_time ?? at.toISOString(),
+        category: created.category_name ?? key ?? null,
+        macros: { calories: Number(calories), protein: Number(protein), carbs: Number(carbs), fat: Number(fat) },
+        undo: `everfit meal-remove ${listed?.meal_id ?? "<meal_id>"}`,
+      };
+    },
+
+    /** Delete a logged meal. Takes the meal_id from getMacroDay() or logMeal(). */
+    async removeMeal(mealId) {
+      if (!mealId) throw new Error("removeMeal needs the meal_id from getMacroDay/logMeal");
+      const { clientId: id } = await login();
+      if (!id) throw new Error("could not determine clientId — pass clientId or use email/password");
+      await send("POST", "macro/remove-meal", { client: id, mealId });
+      return { removed: mealId };
+    },
+
+    /**
+     * Saved meals — reusable templates, the app's "Save meal" action.
+     * Each carries its own nutrition, so logging one is scaling + logMeal().
+     */
+    async listSavedMeals({ search, page = 1, perPage = 50 } = {}) {
+      const res = await get("macro-saved-meal", {
+        page,
+        per_page: perPage,
+        ...(search ? { search } : {}),
+        exclude_recent: false,
+        // The API's error message humanizes these ("updated at"), but the wire values are snake_case.
+        sorter: "updated_at",
+        sort: -1,
+      });
+      const items = res.data?.data ?? res.data ?? [];
+      return items.map((t) => ({
+        template_id: t._id,
+        meal_id: t.macro_meal_id ?? null,
+        name: t.title ?? null,
+        source: t.source ?? null,
+        serving: t.input_value_as_text ?? t.input_value ?? null,
+        macros: t.nutrition ?? null,
+      }));
+    },
+
+    /**
+     * Save a logged meal as a reusable template (or undo with saved=false).
+     * Takes the meal_id from getMacroDay()/logMeal(); the id goes in both the
+     * path and the body because that is what the app sends.
+     */
+    async setMealSaved(mealId, saved = true) {
+      if (!mealId) throw new Error("setMealSaved needs the meal_id from getMacroDay/logMeal");
+      await send("PATCH", `macro-saved-meal/macro-meals/${mealId}`, { mealId, is_saved: Boolean(saved) });
+      return { meal_id: mealId, saved: Boolean(saved), undo: `everfit meal-${saved ? "unsave" : "save"} ${mealId}` };
+    },
+
+    /**
+     * Log a previously saved meal (a template) again, scaled by servings.
+     * The template is looked up by its template_id (or the meal_id it was saved from).
+     */
+    async logSavedMeal({ template_id, servings = 1, name, category, day, time }) {
+      if (!template_id) throw new Error("logSavedMeal needs template_id — see listSavedMeals");
+      const n = Number(servings);
+      if (!Number.isFinite(n) || n <= 0) throw new Error("servings must be a positive number");
+      let found = null;
+      for (let page = 1; page <= 10 && !found; page++) {
+        const items = await this.listSavedMeals({ page, perPage: 50 });
+        found = items.find((t) => t.template_id === template_id || t.meal_id === template_id);
+        if (items.length < 50) break;
+      }
+      if (!found) throw new Error(`no saved meal with id ${template_id} — see listSavedMeals`);
+      const m = found.macros ?? {};
+      return this.logMeal({
+        name: name ?? found.name,
+        category,
+        day,
+        time,
+        calories: (m.calories ?? 0) * n,
+        protein: (m.protein ?? 0) * n,
+        carbs: (m.carbs ?? 0) * n,
+        fat: (m.fat ?? 0) * n,
+      });
     },
 
     /** Profile with credential fields stripped — this payload embeds a fresh firebase_token. */
