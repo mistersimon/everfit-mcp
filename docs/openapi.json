@@ -470,6 +470,685 @@
           }
         }
       }
+    },
+    "/macro/get-macro-day-view": {
+      "get": {
+        "summary": "One macro-nutrition day: goal, consumed totals, logged meals",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DayMdyRequired"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Day view",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "goal": {
+                          "$ref": "#/components/schemas/MacroRecord"
+                        },
+                        "mealSummary": {
+                          "$ref": "#/components/schemas/MacroRecord",
+                          "description": "consumed totals for the day (one MacroRecord whose value is the sum)"
+                        },
+                        "meals": {
+                          "type": "array",
+                          "description": "individual logged meals; `value._id` is the macro doc id, `_id` is the meal id that /macro/remove-meal takes",
+                          "items": {
+                            "$ref": "#/components/schemas/MealEntry"
+                          }
+                        },
+                        "macroIntegration": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "additionalProperties": true
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/macro/get-macro-report-by-time": {
+      "get": {
+        "summary": "Daily macro totals vs goals over a range",
+        "parameters": [
+          {
+            "name": "startDay",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/DayMdy"
+            }
+          },
+          {
+            "name": "endDay",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/DayMdy"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One record per day with logged meals",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "meals": {
+                          "type": "array",
+                          "description": "per-day records ({day, day_type, value: MacroValues})",
+                          "items": {
+                            "$ref": "#/components/schemas/MacroRecord"
+                          }
+                        },
+                        "goals": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/MacroRecord"
+                          }
+                        },
+                        "multiGoals": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/MacroRecord"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/macro/get-macro-goal": {
+      "get": {
+        "summary": "Macro goals (training-day / rest-day)",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Client"
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Goal records with value: MacroValues"
+          }
+        }
+      }
+    },
+    "/macro/journals": {
+      "get": {
+        "summary": "Macro journal entries (paged)",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{data, total, page, per_page}"
+          }
+        }
+      }
+    },
+    "/macro/add-meal": {
+      "post": {
+        "summary": "Log a meal (quick-add)",
+        "description": "VERIFIED BUG (2026-12-13): the request must stay minimal — do NOT send `input_type`, `source`, or `food_type`. With those fields the server creates the record WITHOUT its meal entry: the macros count in the day rollup (mealSummary) but no meal appears in get-macro-day-view and the record cannot be deleted by any known endpoint. The app's quick-add sends only day, macro, title, logged_time, category_name. `macro.calories` is required (the server validates and also derives its own calorie totals from protein/carbs/fat).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddMealRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created journal record. `value` is the macro doc id (join key: day-view meals[].value._id); the deletable meal id is the day-view meals[]._id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "_id": {
+                          "type": "string"
+                        },
+                        "value": {
+                          "type": "string",
+                          "description": "macro doc id"
+                        },
+                        "day": {
+                          "$ref": "#/components/schemas/DayMdy"
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "logged_time": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "category_name": {
+                          "type": "string"
+                        }
+                      },
+                      "additionalProperties": true
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/macro/edit-meal": {
+      "post": {
+        "summary": "Edit a logged meal",
+        "description": "Decoded from the Android app (MacroAPI.editMeal) but not exercised in probing. Payload mirrors AddMealRequest plus the meal identity.",
+        "responses": {
+          "200": {
+            "description": "Updated meal"
+          }
+        }
+      }
+    },
+    "/macro/remove-meal": {
+      "post": {
+        "summary": "Delete a logged meal",
+        "description": "`mealId` is the day-view meals[]._id (Macro.id in the app). Also resets the day's consumed rollup. Ids from other documents (journal `_id`, macro `value` id) are rejected ('Invalid meal') or fail their cascade ('Could not remove meals from Macro App').",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "client",
+                  "mealId"
+                ],
+                "properties": {
+                  "client": {
+                    "type": "string",
+                    "description": "profileId"
+                  },
+                  "mealId": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Deleted"
+          }
+        }
+      }
+    },
+    "/macro/set-macro-goal": {
+      "post": {
+        "summary": "Set a macro goal (one goal object per call)",
+        "description": "Normally the coach's domain. Body is a goal record: {type: 'training_day'|..., time, value: MacroValues}.",
+        "responses": {
+          "200": {
+            "description": "Goal record"
+          }
+        }
+      }
+    },
+    "/log-food-macros": {
+      "post": {
+        "summary": "Attach a food entry to a macro log",
+        "description": "Two-step model: macro/add-meal creates the macro log shell, this endpoint adds a food item to it. Requires `macro_log` (mongo id), `image` (non-empty), name_food, nutrition.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "macro_log",
+                  "image",
+                  "name_food"
+                ],
+                "properties": {
+                  "macro_log": {
+                    "type": "string"
+                  },
+                  "name_food": {
+                    "type": "string"
+                  },
+                  "image": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "image_thumbnail": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "type": "string",
+                    "description": "meal category api key"
+                  },
+                  "date": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "number_of_servings": {
+                    "type": "number"
+                  },
+                  "nutrition": {
+                    "$ref": "#/components/schemas/MacroValues"
+                  },
+                  "ingredients": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": true
+                    }
+                  },
+                  "other_nutrients": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": true
+                    }
+                  },
+                  "scanned_by": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created food entry (FoodLogged)"
+          }
+        }
+      },
+      "put": {
+        "summary": "Update a logged food entry",
+        "responses": {
+          "200": {
+            "description": "Updated entry"
+          }
+        }
+      }
+    },
+    "/log-food-macros/list": {
+      "get": {
+        "summary": "Journal of logged food entries",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "sorter",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "name",
+                "date",
+                "saved at",
+                ""
+              ]
+            }
+          },
+          {
+            "name": "is_saved",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "text_search",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{data, page, per_page, total}"
+          }
+        }
+      }
+    },
+    "/log-food-macros/count": {
+      "get": {
+        "summary": "Count of logged/saved food entries",
+        "parameters": [
+          {
+            "name": "is_saved",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{data: {total}}"
+          }
+        }
+      }
+    },
+    "/log-food-macros/delete/{id}": {
+      "delete": {
+        "summary": "Delete a food entry",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted"
+          }
+        }
+      }
+    },
+    "/log-food-macros/{id}/saved": {
+      "patch": {
+        "summary": "Save/unsave a meal (saved meals are reusable)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Updated"
+          }
+        }
+      }
+    },
+    "/macro-saved-meal": {
+      "get": {
+        "summary": "Saved meals (reusable templates)",
+        "description": "Templates created with PATCH /macro-saved-meal/macro-meals/{id}. Each carries its own nutrition. Note the sorter values are snake_case (updated_at, title_lowercase) even though the API's own 422 message humanizes them ('updated at', 'title lowercase') and rejects those labels.",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "exclude_recent",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "sorter",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "updated_at",
+                "title_lowercase"
+              ]
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "description": "-1 or 1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated templates ({data: {data: [SavedMeal], total, page, per_page}})",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/macro-saved-meal/recent": {
+      "get": {
+        "summary": "Recently used saved meals",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{data: [SavedMeal]}",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/macro-saved-meal/macro-meals/{id}": {
+      "patch": {
+        "summary": "Save / unsave a logged meal as a template",
+        "description": "The meal id goes in BOTH the path and the body (that is what the app sends). `is_saved: true` creates the template; `false` removes it. The logged meal itself is unaffected.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "mealId",
+                  "is_saved"
+                ],
+                "properties": {
+                  "mealId": {
+                    "type": "string"
+                  },
+                  "is_saved": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved / unsaved"
+          }
+        }
+      }
+    },
+    "/nutrition-ai/food/search": {
+      "get": {
+        "summary": "Search the food database",
+        "parameters": [
+          {
+            "name": "text_search",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "recent_logged_count",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Food search results"
+          }
+        }
+      }
+    },
+    "/nutrition-ai/food/search-ai": {
+      "get": {
+        "summary": "Natural-language food search (AI)",
+        "parameters": [
+          {
+            "name": "user_input",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "AI-interpreted food results"
+          }
+        }
+      }
+    },
+    "/meal-plans": {
+      "get": {
+        "summary": "Meal plans (FEATURE-GATED)",
+        "description": "Returns 400 'Please reach out to your coach for permission to use this feature.' unless the coach has enabled Meal Plans for the account. Trainer-side variants live under /api/meal-plan-clients, /api/meal-clients, /api/meal-client-flexible (coach web app).",
+        "responses": {
+          "400": {
+            "description": "Feature not enabled for this account"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -501,6 +1180,14 @@
       "EndDateMdy": {
         "name": "end_date",
         "in": "query",
+        "schema": {
+          "$ref": "#/components/schemas/DayMdy"
+        }
+      },
+      "DayMdyRequired": {
+        "name": "day",
+        "in": "query",
+        "required": true,
         "schema": {
           "$ref": "#/components/schemas/DayMdy"
         }
@@ -662,6 +1349,343 @@
             ]
           }
         }
+      },
+      "MacroValues": {
+        "type": "object",
+        "description": "Macro totals. Clients send grams (or percents) plus a calorie figure; the server computes derived fields (calories from macros, *_gram, *_percent, *_calories) on read.",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "gram",
+              "percent"
+            ]
+          },
+          "calories": {
+            "type": "number"
+          },
+          "protein": {
+            "type": "number"
+          },
+          "carbs": {
+            "type": "number"
+          },
+          "fat": {
+            "type": "number"
+          },
+          "protein_gram": {
+            "type": "number"
+          },
+          "carbs_gram": {
+            "type": "number"
+          },
+          "fat_gram": {
+            "type": "number"
+          },
+          "protein_percent": {
+            "type": "number"
+          },
+          "carbs_percent": {
+            "type": "number"
+          },
+          "fat_percent": {
+            "type": "number"
+          },
+          "protein_calories": {
+            "type": "number"
+          },
+          "carbs_calories": {
+            "type": "number"
+          },
+          "fat_calories": {
+            "type": "number"
+          }
+        },
+        "additionalProperties": true
+      },
+      "AddMealRequest": {
+        "type": "object",
+        "required": [
+          "day",
+          "macro"
+        ],
+        "description": "The app's quick-add sends only day, macro, title, logged_time, category_name. The remaining fields belong to richer flows (scanned labels, recipes, saved meals) and were decoded from the Android request model (MacroAddMealRequest). Sending input_type/source/food_type triggers the ghost-record bug described on this operation.",
+        "properties": {
+          "day": {
+            "$ref": "#/components/schemas/DayMdy"
+          },
+          "macro": {
+            "$ref": "#/components/schemas/MacroValues"
+          },
+          "title": {
+            "type": "string"
+          },
+          "logged_time": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "category_name": {
+            "type": "string",
+            "description": "Meal category api key",
+            "enum": [
+              "breakfast",
+              "lunch",
+              "dinner",
+              "snack",
+              "none"
+            ]
+          },
+          "type": {
+            "type": "string",
+            "description": "category group name (richer flows)"
+          },
+          "sub_category_name": {
+            "type": "string"
+          },
+          "sub_source": {
+            "type": "string"
+          },
+          "title_lowercase": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "value": {
+            "type": "number"
+          },
+          "value_as_text": {
+            "type": "string"
+          },
+          "original_serving_size": {
+            "type": "number"
+          },
+          "default_serving_size": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "default_portion_units": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "portions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "ingredients": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "quantity": {
+                  "type": "number"
+                },
+                "unit": {
+                  "type": "string"
+                },
+                "ingredient_unit": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "nutrition": {
+                  "$ref": "#/components/schemas/MacroValues"
+                }
+              },
+              "additionalProperties": true
+            }
+          },
+          "ingredient_text": {
+            "type": "string"
+          },
+          "micronutrients": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "other_nutritions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "nutritions_per_default_serving_size": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "food_ai_id": {
+            "type": "string"
+          },
+          "search_food_id": {
+            "type": "string"
+          },
+          "recipe_id": {
+            "type": "string"
+          },
+          "image": {
+            "type": "string"
+          },
+          "image_thumbnail": {
+            "type": "string"
+          },
+          "scanned_by": {
+            "type": "string"
+          },
+          "is_using_source_calories": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "MacroRecord": {
+        "type": "object",
+        "description": "A macro document (goal, day rollup, or per-day report record)",
+        "properties": {
+          "_id": {
+            "type": "string"
+          },
+          "client": {
+            "type": "string"
+          },
+          "day": {
+            "$ref": "#/components/schemas/DayMdy"
+          },
+          "day_type": {
+            "type": "string",
+            "examples": [
+              "training_day"
+            ]
+          },
+          "type": {
+            "type": "string",
+            "examples": [
+              "training_day"
+            ]
+          },
+          "time": {
+            "type": "number",
+            "description": "epoch ms, start of the day"
+          },
+          "value": {
+            "$ref": "#/components/schemas/MacroValues"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": true
+      },
+      "SavedMeal": {
+        "type": "object",
+        "description": "A saved meal template. Calories are the Atwater recompute of its macros, like everywhere else on this API.",
+        "properties": {
+          "_id": {
+            "type": "string",
+            "description": "template_id"
+          },
+          "macro_meal_id": {
+            "type": "string",
+            "description": "the logged meal it was saved from"
+          },
+          "title": {
+            "type": "string"
+          },
+          "title_lowercase": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string",
+            "examples": [
+              "QUICK_ADD"
+            ]
+          },
+          "nutrition": {
+            "$ref": "#/components/schemas/MacroValues"
+          },
+          "input_value": {
+            "type": "number"
+          },
+          "input_value_as_text": {
+            "type": "string",
+            "description": "serving description, e.g. '1 bowl'"
+          },
+          "ingredients": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "image": {
+            "type": "string"
+          },
+          "image_thumbnail": {
+            "type": "string"
+          },
+          "is_saved": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": true
+      },
+      "MealEntry": {
+        "type": "object",
+        "description": "One logged meal in the day view",
+        "properties": {
+          "_id": {
+            "type": "string",
+            "description": "meal id — what /macro/remove-meal takes"
+          },
+          "title": {
+            "type": "string"
+          },
+          "category_name": {
+            "type": "string"
+          },
+          "logged_time": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "day": {
+            "$ref": "#/components/schemas/DayMdy"
+          },
+          "value": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MacroValues"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "_id": {
+                    "type": "string",
+                    "description": "macro doc id — the join key to add-meal's response `value`"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "additionalProperties": true
       }
     }
   }
