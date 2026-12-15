@@ -147,3 +147,11 @@ action, so the traffic does not show them.
   end of the assigned program returns an empty list rather than an error.
 - `get_profile` strips the `firebase_token` the endpoint returns, so credentials stay out of
   model context.
+- Meals (macro quick-add) are `POST /api/macro/add-meal` with only `{day, macro, title,
+  logged_time, category_name}`. Do not add `input_type` or `source`: the server then creates the
+  record *without* its meal entry — the macros count in the day rollup but no meal is listed and
+  nothing will delete it (verified against the live API, 2026-12-13; the app sends neither
+  field). A meal's deletable id is `meals[]._id` from `get-macro-day-view`, not the add
+  response's `_id` (journal record) or `value` (macro doc id); `POST /api/macro/remove-meal`
+  takes `{client, mealId}` and resets the day's rollup. The full macro surface is in
+  `docs/openapi.json`.

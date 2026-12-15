@@ -559,4 +559,68 @@ try {
   }
 }
 
+// --- meals: quick-add shape is minimal on purpose (input_type/source trigger a server-side bug) ---
+{
+  const realFetch = globalThis.fetch;
+  const sent = [];
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    const body = init.body && typeof init.body === "string" && init.body.startsWith("{") ? JSON.parse(init.body) : init.body;
+    sent.push({ u, body });
+    if (u.endsWith("/auth/login/"))
+      return new Response(JSON.stringify({ token: jwt({ profileId: "c1", exp: inDays(10) }), user: { _id: "c1" } }));
+    if (u.endsWith("/macro/add-meal"))
+      return new Response(JSON.stringify({ data: { _id: "journal-1", value: "macro-1", day: body.day, title: body.title } }));
+    if (u.includes("get-macro-day-view"))
+      return new Response(
+        JSON.stringify({
+          data: {
+            meals: [
+              {
+                _id: "meal-1",
+                title: "Chicken rice",
+                category_name: "lunch",
+                logged_time: "2026-12-13T12:00:00.000Z",
+                value: { _id: "macro-1", calories: 500, protein: 30, carbs: 60, fat: 15 },
+              },
+            ],
+            mealSummary: { value: { calories: 500 } },
+            goal: { value: { calories: 1825 } },
+          },
+        }),
+      );
+    if (u.endsWith("/macro/remove-meal")) return new Response(JSON.stringify({ success: true }));
+    throw new Error(`unexpected request: ${u}`);
+  };
+  try {
+    const c = createClient({ email: "e", password: "p" });
+    const logged = await c.logMeal({ name: "Chicken rice", category: "lunch", calories: 500, protein: 30, carbs: 60, fat: 15, day: "2026-12-13" });
+    const post = sent.find((s) => s.u.endsWith("/macro/add-meal")).body;
+
+    // The regression contract: these fields make the server create the record WITHOUT its
+    // meal entry (rollup-only ghost, undeletable). Verified against the live API 2026-12-13.
+    assert.equal("input_type" in post, false, "input_type must never be sent");
+    assert.equal("source" in post, false, "source must never be sent");
+    assert.equal("food_type" in post, false, "food_type must never be sent");
+    assert.equal(post.day, "12-13-2026");
+    assert.deepEqual(post.macro, { type: "gram", protein: 30, carbs: 60, fat: 15, calories: 500 });
+    assert.equal(post.title, "Chicken rice");
+    assert.equal(post.category_name, "lunch");
+    assert.ok(post.logged_time);
+
+    // The deletable id comes from the day listing, joined via the macro doc id.
+    assert.equal(logged.meal_id, "meal-1");
+    assert.equal(logged.macro_id, "macro-1");
+
+    await c.removeMeal(logged.meal_id);
+    const del = sent.find((s) => s.u.endsWith("/macro/remove-meal")).body;
+    assert.deepEqual(del, { client: "c1", mealId: "meal-1" });
+
+    await assert.rejects(c.logMeal({ calories: 100, category: "brunch" }), /category must be one of/);
+    await assert.rejects(c.logMeal({ name: "x" }), /needs calories/);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
+
 console.log("ok");

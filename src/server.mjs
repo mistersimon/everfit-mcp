@@ -187,6 +187,68 @@ server.registerTool(
   }),
 );
 
+server.registerTool(
+  "get_macro_day",
+  {
+    description:
+      "My macro-nutrition day: the goal my coach set, what I have consumed so far, and each " +
+      "logged meal with its name, category, time and macros. Defaults to today. Meal ids from " +
+      "here are what remove_meal takes.",
+    inputSchema: { day: z.string().optional().describe("YYYY-MM-DD, default today") },
+  },
+  json(({ day }) => everfit.getMacroDay(day)),
+);
+
+server.registerTool(
+  "get_macro_report",
+  {
+    description:
+      "My macro-nutrition totals per day against my coach's goals, over a date range. One " +
+      "record per day with logged meals. Defaults to the last 7 days. For per-meal detail use " +
+      "get_macro_day on a specific day.",
+    inputSchema: {
+      start_date: z.string().optional().describe("YYYY-MM-DD, default 7 days ago"),
+      end_date: z.string().optional().describe("YYYY-MM-DD, default today"),
+    },
+  },
+  json((a) => everfit.getMacroReport(a.start_date, a.end_date)),
+);
+
+server.registerTool(
+  "log_meal",
+  {
+    description:
+      "Log a meal to my macro tracker (the app's quick-add). THIS WRITES REAL DATA my coach " +
+      "can see, so confirm the details with me before calling it, and never guess foods or " +
+      "numbers I did not state. Calories are required; protein/carbs/fat default to 0 grams. " +
+      "Returns the new meal_id and an undo command (remove_meal).",
+    inputSchema: {
+      name: z.string().optional().describe("meal name, e.g. 'Chicken rice'"),
+      category: z.enum(["breakfast", "lunch", "dinner", "snack", "none"]).optional(),
+      day: z.string().optional().describe("YYYY-MM-DD, default today"),
+      time: z.string().optional().describe("ISO time eaten, default now"),
+      calories: z.number().describe("kcal — required"),
+      protein: z.number().optional().describe("grams, default 0"),
+      carbs: z.number().optional().describe("grams, default 0"),
+      fat: z.number().optional().describe("grams, default 0"),
+      unit: z.enum(["gram", "percent"]).optional().describe("unit for protein/carbs/fat, default gram"),
+    },
+  },
+  json((a) => everfit.logMeal(a)),
+);
+
+server.registerTool(
+  "remove_meal",
+  {
+    description:
+      "Delete a meal I logged from my macro tracker. THIS WRITES REAL DATA — only call after " +
+      "I confirm. Takes the meal_id from get_macro_day or log_meal. Also resets that day's " +
+      "consumed totals, which is the intended way to undo a mistaken log_meal.",
+    inputSchema: { meal_id: z.string().describe("the meal_id from get_macro_day or log_meal") },
+  },
+  json(({ meal_id }) => everfit.removeMeal(meal_id)),
+);
+
 // Run directly (including via the npm bin symlink, hence realpath) => serve. Imported => don't.
 const entry = process.argv[1];
 if (entry && import.meta.url === pathToFileURL(realpathSync(entry)).href) {

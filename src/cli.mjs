@@ -35,7 +35,7 @@ const METRIC_FLAGS = {
   power: "power",
   reps: "reps",
 };
-const VALUE_FLAGS = new Set(["start", "end", "duration", "note", "library", "unit", "date", ...Object.keys(METRIC_FLAGS)]);
+const VALUE_FLAGS = new Set(["start", "end", "duration", "note", "library", "unit", "date", "day", "time", "category", "protein", "carbs", "fat", ...Object.keys(METRIC_FLAGS)]);
 const opts = {};
 const args = [];
 for (let i = 0; i < rest.length; i++) {
@@ -237,6 +237,32 @@ try {
       out({ entry_id: e._id, metric: e.metric_code, value: e.value, unit: e.unit, day: e.day, date: e.date });
       break;
     }
+    case "meal-day":
+      out(await everfit.getMacroDay(args[0]));
+      break;
+    case "meal-report":
+      out(await everfit.getMacroReport(args[0], args[1]));
+      break;
+    case "meal-log": {
+      const logged = await everfit.logMeal({
+        name: args[0],
+        category: opts.category,
+        day: opts.day,
+        time: opts.time,
+        calories: opts.calories != null ? Number(opts.calories) : null,
+        protein: opts.protein != null ? Number(opts.protein) : undefined,
+        carbs: opts.carbs != null ? Number(opts.carbs) : undefined,
+        fat: opts.fat != null ? Number(opts.fat) : undefined,
+        unit: opts.unit,
+      });
+      out(logged);
+      break;
+    }
+    case "meal-remove": {
+      if (!args[0]) throw new Error("usage: meal-remove <meal_id>");
+      out(await everfit.removeMeal(args[0]));
+      break;
+    }
     case "get": {
       if (!args[0]) throw new Error("usage: get <path> [k=v ...]");
       const params = Object.fromEntries(args.slice(1).map((p) => p.split(/=(.*)/s).slice(0, 2)));
@@ -257,6 +283,11 @@ try {
           "  metrics                                   body metrics you can log\n" +
           "  weigh <value> [--unit kg] [--date YYYY-MM-DD]\n" +
           "  metric <name> <value> [--unit ...] [--date ...]\n" +
+          "  meal-day [day]                            macro day: goal, consumed, meals\n" +
+          "  meal-report [start] [end]                 daily macro totals vs goals\n" +
+          "  meal-log [name] --calories 500 [--protein 30 --carbs 60 --fat 15]\n" +
+          "      [--category breakfast|lunch|dinner|snack|none] [--day ...] [--time ...]\n" +
+          "  meal-remove <meal_id>\n" +
           "  get <path> [k=v ...]                      any endpoint",
       );
       process.exit(1);
