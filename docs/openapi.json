@@ -1,0 +1,668 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Everfit client API (unofficial)",
+    "version": "0.1.0",
+    "description": "Reverse-engineered REST API of the Everfit fitness app, from the client-side (not coach)."
+  },
+  "servers": [
+    {
+      "url": "https://api-prod4.everfit.io/api",
+      "description": "Default shard (mobile client). Accounts may live on other shards (e.g. api-prod3, api-coach3)."
+    }
+  ],
+  "security": [
+    {
+      "accessToken": []
+    }
+  ],
+  "paths": {
+    "/auth/login/": {
+      "post": {
+        "summary": "Log in",
+        "description": "Form-encoded, not JSON. Returns a JWT (`token`) and the user record. A device id the account has not trusted yet yields `requires_2fa: true` plus a `two_fa_token` instead of a token; verify the emailed code at /auth/2fa/verify-otp, then repeat this call.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "email",
+                  "password"
+                ],
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "format": "email"
+                  },
+                  "password": {
+                    "type": "string",
+                    "format": "password"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Login result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "token": {
+                      "type": "string",
+                      "description": "JWT x-access-token"
+                    },
+                    "token_expiry": {
+                      "type": "number",
+                      "description": "ms until expiry (fallback for the token's exp claim)"
+                    },
+                    "user": {
+                      "type": "object",
+                      "properties": {
+                        "_id": {
+                          "type": "string"
+                        }
+                      },
+                      "additionalProperties": true
+                    },
+                    "requires_2fa": {
+                      "type": "boolean"
+                    },
+                    "two_fa_token": {
+                      "type": "string",
+                      "description": "stand-in access token for /auth/2fa/verify-otp"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/2fa/verify-otp": {
+      "post": {
+        "summary": "Verify the emailed 2FA code (trusts the device)",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "code",
+                  "two_fa_token"
+                ],
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "description": "6-digit code from email"
+                  },
+                  "two_fa_token": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Device trusted. The reply has no usable token. Repeat /auth/login/ to get one."
+          }
+        }
+      }
+    },
+    "/workout/v2/assignments/mobile": {
+      "get": {
+        "summary": "Training sessions (days + assignments) in a date range",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Client"
+          },
+          {
+            "$ref": "#/components/parameters/StartDateMdy"
+          },
+          {
+            "$ref": "#/components/parameters/EndDateMdy"
+          },
+          {
+            "name": "is_include_video_workout",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "enum": [
+                0,
+                1
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Day-by-day payload including rest days",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "day_data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "assignments": {
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/components/schemas/Assignment"
+                            }
+                          }
+                        },
+                        "additionalProperties": true
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/assignment/get-assignment": {
+      "get": {
+        "summary": "One training session in full (prescribed + logged)",
+        "parameters": [
+          {
+            "name": "assignmentId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "requestAchievement",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Assignment with sections_target (prescribed) and sections_complete (logged)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "_id": {
+                          "type": "string"
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "sections_target": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/WorkoutSection"
+                          }
+                        },
+                        "sections_complete": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/WorkoutSection"
+                          }
+                        }
+                      },
+                      "additionalProperties": true
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/profile/v2/client": {
+      "get": {
+        "summary": "Client profile",
+        "description": "WARNING: the raw response embeds live credentials (`firebase_token`, `token`, `refresh_token`, `switch_platform_token`). Clients must strip these before displaying or logging the payload.",
+        "responses": {
+          "200": {
+            "description": "Profile (name, units, timezone, trainer, ...)"
+          }
+        }
+      }
+    },
+    "/log-activity-libraries/popular": {
+      "get": {
+        "summary": "Popular activity types (Run, Walk, Cycling, ...)",
+        "responses": {
+          "200": {
+            "description": "List of activity libraries"
+          }
+        }
+      }
+    },
+    "/log-activity-categories/v2/section": {
+      "get": {
+        "summary": "Search activity types",
+        "parameters": [
+          {
+            "name": "textSearch",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "perPage",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Categories with nested libraries"
+          }
+        }
+      }
+    },
+    "/log-activity-libraries/{libraryId}": {
+      "get": {
+        "summary": "One activity type with its metric fields and valid units",
+        "parameters": [
+          {
+            "name": "libraryId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Library detail (log_activity_fields with unit categories)"
+          }
+        }
+      }
+    },
+    "/log-activities": {
+      "post": {
+        "summary": "Log a cardio/activity session",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "log_activity_library",
+                  "start_time",
+                  "end_time"
+                ],
+                "properties": {
+                  "log_activity_library": {
+                    "type": "string"
+                  },
+                  "start_time": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "end_time": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "note": {
+                    "type": "string"
+                  },
+                  "icon": {
+                    "type": "string"
+                  },
+                  "background_icon_color": {
+                    "type": "string"
+                  },
+                  "tracking_fields": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "log_activity_field": {
+                          "type": "string"
+                        },
+                        "unit": {
+                          "type": "string"
+                        },
+                        "value": {
+                          "type": "number"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created activity (fields expanded in tracking_fields)"
+          }
+        }
+      }
+    },
+    "/log-activities/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "summary": "One logged activity",
+        "responses": {
+          "200": {
+            "description": "Activity"
+          }
+        }
+      },
+      "patch": {
+        "summary": "Edit a logged activity (whole-record replace semantics on the server)",
+        "responses": {
+          "200": {
+            "description": "Updated activity"
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete a logged activity",
+        "responses": {
+          "200": {
+            "description": "Deleted"
+          }
+        }
+      }
+    },
+    "/body-metric/get-full-list-client-body-metric": {
+      "get": {
+        "summary": "Body metrics this account can log, with per-metric unit ids",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Client"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Metric catalog (unique_code, name, unit, category.units)"
+          }
+        }
+      }
+    },
+    "/body-metric-entry/add-entry": {
+      "post": {
+        "summary": "Log a body-metric entry (weight, steps, ...)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "client",
+                  "date",
+                  "unique_code",
+                  "value",
+                  "unit"
+                ],
+                "properties": {
+                  "client": {
+                    "type": "string"
+                  },
+                  "date": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "unique_code": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "number"
+                  },
+                  "unit": {
+                    "type": "string",
+                    "description": "per-metric unit _id from the catalog"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created entry"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "accessToken": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "x-access-token",
+        "description": "JWT from /auth/login/. Requests also carry `x-device-token` (a stable UUID the account trusts after 2FA), `timezone` (IANA name), and app identity headers (`x-app-type: ios-client`, `user-agent`, `agent`, `agent-app-build`, `agent-device-os`)."
+      }
+    },
+    "parameters": {
+      "Client": {
+        "name": "client",
+        "in": "query",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "description": "client's id (JWT claim `profileId`)"
+      },
+      "StartDateMdy": {
+        "name": "start_date",
+        "in": "query",
+        "schema": {
+          "$ref": "#/components/schemas/DayMdy"
+        }
+      },
+      "EndDateMdy": {
+        "name": "end_date",
+        "in": "query",
+        "schema": {
+          "$ref": "#/components/schemas/DayMdy"
+        }
+      }
+    },
+    "schemas": {
+      "DayMdy": {
+        "type": "string",
+        "pattern": "^[0-9]{2}-[0-9]{2}-[0-9]{4}$",
+        "description": "Day as MM-DD-YYYY (the API's native day format)",
+        "examples": [
+          "12-13-2026"
+        ]
+      },
+      "Assignment": {
+        "type": "object",
+        "properties": {
+          "_id": {
+            "type": "string",
+            "description": "assignment_id"
+          },
+          "day": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer",
+            "description": "0 not_started, 1 in_progress, 2 completed"
+          },
+          "originalProgram": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              }
+            }
+          },
+          "duration": {
+            "type": "number"
+          },
+          "exercises_completed": {
+            "type": "number"
+          },
+          "exercises_total": {
+            "type": "number"
+          }
+        },
+        "additionalProperties": true
+      },
+      "WorkoutSection": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "format": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "exercises": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "exercise": {
+                  "type": "object",
+                  "properties": {
+                    "title": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": true
+                },
+                "supersets": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "training_sets": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "weight": {
+                              "type": "object",
+                              "properties": {
+                                "value": {
+                                  "type": "string"
+                                },
+                                "set_unit": {
+                                  "type": "object",
+                                  "properties": {
+                                    "title": {
+                                      "type": "string"
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            "reps": {
+                              "type": "object",
+                              "properties": {
+                                "value": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "rpe": {
+                              "type": "object",
+                              "properties": {
+                                "value": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "rest": {
+                              "type": "object",
+                              "properties": {
+                                "value": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "is_completed": {
+                              "type": "boolean"
+                            }
+                          },
+                          "additionalProperties": true
+                        }
+                      }
+                    },
+                    "additionalProperties": true
+                  }
+                }
+              },
+              "additionalProperties": true
+            }
+          }
+        },
+        "additionalProperties": true
+      },
+      "Error": {
+        "type": "object",
+        "description": "Joi-style validation errors carry the schema in the message, e.g. 'child \"food_type\" fails because [\"food_type\" must be one of [label, meal, null, \"\"]]'",
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string",
+            "examples": [
+              "E_BAD_REQUEST",
+              "E_FORBIDDEN",
+              "E_UNPROCESSABLE_ENTITY"
+            ]
+          }
+        }
+      }
+    }
+  }
+}
