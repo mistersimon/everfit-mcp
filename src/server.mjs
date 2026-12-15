@@ -249,6 +249,59 @@ server.registerTool(
   json(({ meal_id }) => everfit.removeMeal(meal_id)),
 );
 
+server.registerTool(
+  "list_saved_meals",
+  {
+    description:
+      "My saved meals — reusable templates I created with save_meal, each with its nutrition. " +
+      "Pass template ids to log_saved_meal to log one again. Optionally filter by name.",
+    inputSchema: { query: z.string().optional().describe("filter by name") },
+  },
+  json(({ query }) => everfit.listSavedMeals({ search: query })),
+);
+
+server.registerTool(
+  "log_saved_meal",
+  {
+    description:
+      "Log one of my saved meal templates again (scaled by servings). THIS WRITES REAL DATA " +
+      "my coach can see, so confirm the details with me before calling it. Takes a template_id " +
+      "from list_saved_meals. Returns the new meal_id and an undo command.",
+    inputSchema: {
+      template_id: z.string().describe("template_id from list_saved_meals"),
+      servings: z.number().positive().optional().describe("scale factor for the macros, default 1"),
+      name: z.string().optional().describe("override the template's name"),
+      category: z.enum(["breakfast", "lunch", "dinner", "snack", "none"]).optional(),
+      day: z.string().optional().describe("YYYY-MM-DD, default today"),
+      time: z.string().optional().describe("ISO time eaten, default now"),
+    },
+  },
+  json((a) => everfit.logSavedMeal(a)),
+);
+
+server.registerTool(
+  "save_meal",
+  {
+    description:
+      "Save a meal I logged as a reusable template (the app's 'Save meal'). THIS WRITES REAL " +
+      "DATA — only call after I confirm. Takes the meal_id from get_macro_day or log_meal. " +
+      "Undo with unsave_meal.",
+    inputSchema: { meal_id: z.string().describe("the meal_id from get_macro_day or log_meal") },
+  },
+  json(({ meal_id }) => everfit.setMealSaved(meal_id, true)),
+);
+
+server.registerTool(
+  "unsave_meal",
+  {
+    description:
+      "Remove a meal from my saved meal templates. THIS WRITES REAL DATA — only call after I " +
+      "confirm. The meal itself stays logged.",
+    inputSchema: { meal_id: z.string().describe("the meal_id the template was saved from") },
+  },
+  json(({ meal_id }) => everfit.setMealSaved(meal_id, false)),
+);
+
 // Run directly (including via the npm bin symlink, hence realpath) => serve. Imported => don't.
 const entry = process.argv[1];
 if (entry && import.meta.url === pathToFileURL(realpathSync(entry)).href) {

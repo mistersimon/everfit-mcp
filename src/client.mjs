@@ -653,6 +653,70 @@ export function createClient({ email, password, timezone, token, clientId, baseU
       return { removed: mealId };
     },
 
+    /**
+     * Saved meals — reusable templates, the app's "Save meal" action.
+     * Each carries its own nutrition, so logging one is scaling + logMeal().
+     */
+    async listSavedMeals({ search, page = 1, perPage = 50 } = {}) {
+      const res = await get("macro-saved-meal", {
+        page,
+        per_page: perPage,
+        ...(search ? { search } : {}),
+        exclude_recent: false,
+        // The API's error message humanizes these ("updated at"), but the wire values are snake_case.
+        sorter: "updated_at",
+        sort: -1,
+      });
+      const items = res.data?.data ?? res.data ?? [];
+      return items.map((t) => ({
+        template_id: t._id,
+        meal_id: t.macro_meal_id ?? null,
+        name: t.title ?? null,
+        source: t.source ?? null,
+        serving: t.input_value_as_text ?? t.input_value ?? null,
+        macros: t.nutrition ?? null,
+      }));
+    },
+
+    /**
+     * Save a logged meal as a reusable template (or undo with saved=false).
+     * Takes the meal_id from getMacroDay()/logMeal(); the id goes in both the
+     * path and the body because that is what the app sends.
+     */
+    async setMealSaved(mealId, saved = true) {
+      if (!mealId) throw new Error("setMealSaved needs the meal_id from getMacroDay/logMeal");
+      await send("PATCH", `macro-saved-meal/macro-meals/${mealId}`, { mealId, is_saved: Boolean(saved) });
+      return { meal_id: mealId, saved: Boolean(saved), undo: `everfit meal-${saved ? "unsave" : "save"} ${mealId}` };
+    },
+
+    /**
+     * Log a previously saved meal (a template) again, scaled by servings.
+     * The template is looked up by its template_id (or the meal_id it was saved from).
+     */
+    async logSavedMeal({ template_id, servings = 1, name, category, day, time }) {
+      if (!template_id) throw new Error("logSavedMeal needs template_id — see listSavedMeals");
+      const n = Number(servings);
+      if (!Number.isFinite(n) || n <= 0) throw new Error("servings must be a positive number");
+      let found = null;
+      for (let page = 1; page <= 10 && !found; page++) {
+        const items = await this.listSavedMeals({ page, perPage: 50 });
+        found = items.find((t) => t.template_id === template_id || t.meal_id === template_id);
+        if (items.length < 50) break;
+      }
+      if (!found) throw new Error(`no saved meal with id ${template_id} — see listSavedMeals`);
+      const m = found.macros ?? {};
+      return this.logMeal({
+        name: name ?? found.name,
+        category,
+        day,
+        time,
+        calories: (m.calories ?? 0) * n,
+        protein: (m.protein ?? 0) * n,
+        carbs: (m.carbs ?? 0) * n,
+        fat: (m.fat ?? 0) * n,
+      });
+    },
+
     /** Profile with credential fields stripped — this payload embeds a fresh firebase_token. */
     async getProfile() {
       const u = await get("profile/v2/client");

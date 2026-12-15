@@ -35,7 +35,7 @@ const METRIC_FLAGS = {
   power: "power",
   reps: "reps",
 };
-const VALUE_FLAGS = new Set(["start", "end", "duration", "note", "library", "unit", "date", "day", "time", "category", "protein", "carbs", "fat", ...Object.keys(METRIC_FLAGS)]);
+const VALUE_FLAGS = new Set(["start", "end", "duration", "note", "library", "unit", "date", "day", "time", "category", "protein", "carbs", "fat", "servings", "name", ...Object.keys(METRIC_FLAGS)]);
 const opts = {};
 const args = [];
 for (let i = 0; i < rest.length; i++) {
@@ -263,6 +263,33 @@ try {
       out(await everfit.removeMeal(args[0]));
       break;
     }
+    case "meal-templates":
+      out(await everfit.listSavedMeals({ search: args[0] }));
+      break;
+    case "meal-save": {
+      if (!args[0]) throw new Error("usage: meal-save <meal_id>");
+      out(await everfit.setMealSaved(args[0], true));
+      break;
+    }
+    case "meal-unsave": {
+      if (!args[0]) throw new Error("usage: meal-unsave <meal_id>");
+      out(await everfit.setMealSaved(args[0], false));
+      break;
+    }
+    case "meal-log-saved": {
+      if (!args[0]) throw new Error("usage: meal-log-saved <template_id> [--servings 2] [--category lunch] [--day ...] [--time ...] [--name ...]");
+      out(
+        await everfit.logSavedMeal({
+          template_id: args[0],
+          servings: opts.servings != null ? Number(opts.servings) : undefined,
+          name: opts.name,
+          category: opts.category,
+          day: opts.day,
+          time: opts.time,
+        }),
+      );
+      break;
+    }
     case "get": {
       if (!args[0]) throw new Error("usage: get <path> [k=v ...]");
       const params = Object.fromEntries(args.slice(1).map((p) => p.split(/=(.*)/s).slice(0, 2)));
@@ -288,6 +315,9 @@ try {
           "  meal-log [name] --calories 500 [--protein 30 --carbs 60 --fat 15]\n" +
           "      [--category breakfast|lunch|dinner|snack|none] [--day ...] [--time ...]\n" +
           "  meal-remove <meal_id>\n" +
+          "  meal-templates [search]                   saved meals (templates)\n" +
+          "  meal-save <meal_id> | meal-unsave <meal_id>\n" +
+          "  meal-log-saved <template_id> [--servings 2] [--category ...] [--day ...]\n" +
           "  get <path> [k=v ...]                      any endpoint",
       );
       process.exit(1);
