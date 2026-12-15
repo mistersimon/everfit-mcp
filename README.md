@@ -149,13 +149,22 @@ long-lived unattended install needs the password to keep working.
 | `log_activity({activity, duration_minutes \| end, start?, distance?, avg_heart_rate?, ...})` | **Writes.** Logs a cardio session your coach can see. Returns the new `activity_id` and an `undo` command. |
 | `list_body_metrics()` | Body metrics this account tracks (weight, steps, body_fat, ...) with the units each accepts. Your coach controls the list. |
 | `log_body_metric({metric, value, unit?, date?})` | **Writes.** Records a measurement, e.g. `{metric: "weight", value: 82.8}`. Returns the new `entry_id`. No API delete — remove mistakes in the app. |
+| `get_macro_day(day?)` | Macro-nutrition day: the goal your coach set, consumed totals, and each logged meal with its `meal_id`. Defaults to today. |
+| `get_macro_report(start_date?, end_date?)` | Daily macro totals vs goals over a range. Defaults to the last 7 days. |
+| `log_meal({calories, name?, category?, day?, time?, protein?, carbs?, fat?})` | **Writes.** Logs a meal to the macro tracker (the app's quick-add). Returns the new `meal_id` and an `undo` command. |
+| `remove_meal(meal_id)` | **Writes.** Deletes a logged meal — the undo for `log_meal`. |
+| `list_saved_meals(query?)` | Saved meals — reusable templates created with `save_meal`, each with its nutrition. |
+| `log_saved_meal({template_id, servings?, category?, day?, time?})` | **Writes.** Logs a saved template again, scaled by servings. Returns the new `meal_id` and an `undo` command. |
+| `save_meal(meal_id)` | **Writes.** Saves a logged meal as a reusable template (the app's "Save meal"). Undo with `unsave_meal`. |
+| `unsave_meal(meal_id)` | **Writes.** Removes a meal from the templates. The meal stays logged. |
 
-`log_activity` and `log_body_metric` are the only tools that write. Its description tells the model to confirm details
-first and not to invent metrics, but that is a prompt, not a guarantee — an agent can create real
-entries in your training log. There is deliberately **no delete tool**, so nothing an agent does is
-destructive; remove a mistaken entry yourself with `everfit delete-activity <id>` (the tool returns
-the exact command). Drop the `log_activity` registration from `src/server.mjs` if you want a
-strictly read-only server.
+`log_activity`, `log_body_metric`, `log_meal`, `remove_meal`, `log_saved_meal`, `save_meal` and
+`unsave_meal` are the only tools that write. Their descriptions tell the model to confirm details
+first and not to invent numbers, but that is a prompt,
+not a guarantee — an agent can create real entries in your training log. Nothing an agent does is
+permanent: remove a mistaken activity with `everfit delete-activity <id>` and a mistaken meal with
+`remove_meal` (both return the exact undo command). Drop the write-tool registrations from
+`src/server.mjs` if you want a strictly read-only server.
 
 ## CLI
 
@@ -194,15 +203,29 @@ everfit metric weight 82.8 --unit lb --date 2026-09-04
 everfit metric steps 9432
 ```
 
+### Logging meals (macro tracking)
+
+```bash
+everfit meal-day                       # today: goal, consumed, meals
+everfit meal-day 2026-12-13
+everfit meal-report                    # daily totals vs goals, last 7 days
+everfit meal-log "Chicken rice" --calories 650 --protein 40 --carbs 70 --fat 22 --category lunch
+everfit meal-remove <meal_id>          # undo a log
+everfit meal-templates [search]        # saved meals (templates)
+everfit meal-save <meal_id>            # save a logged meal as a template
+everfit meal-unsave <meal_id>
+everfit meal-log-saved <template_id> [--servings 2] [--category lunch] [--day ...]
+```
+
 - `--duration` is minutes. With no `--start`, the session is assumed to have just ended.
 - Metric flags: `--distance --hr --calories --elevation --cadence --power --reps`. A bare number
   uses the field's default unit (**miles** for distance), so pass `7.22km` if you mean km.
-- Each activity type accepts only some metrics — Run takes distance, avg_heart_rate and calories,
+- Each activity type accepts only some metrics. Run takes `distance`, `avg_heart_rate` and `calories`,
   and anything else is rejected with the list it does accept rather than being silently dropped.
 - `--dry-run` prints the payload without sending it.
 - `metric`/`weigh` take the metric's own unit unless you pass `--unit`; a metric with several units
   and no stored preference asks for one rather than guessing. `--date` accepts `YYYY-MM-DD` (logged
-  at local noon) or a full ISO time. There is no delete — remove a bad entry in the app.
+  at local noon) or a full ISO time. There is no delete... Remove a bad entry in the app.
 - `edit` merges: the API replaces the whole record, so the client reads the current activity first
   and carries over anything you did not pass. Clear a single metric with `--no-hr`, `--no-distance`
   and so on. `rating` cannot be changed — the API accepts the field and ignores it (verified), so
